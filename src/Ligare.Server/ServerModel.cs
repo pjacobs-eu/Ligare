@@ -135,33 +135,45 @@ internal sealed class ServerModel
             }
 
             // The conventions skip properties without a public setter; EF Core maps them, so filters may use them.
-            var known = configuration.Properties.Select(p => p.Name).ToHashSet(StringComparer.Ordinal);
-            foreach (var property in entityType.GetProperties().Select(p => p.PropertyInfo).OfType<System.Reflection.PropertyInfo>())
-            {
-                if (known.Contains(property.Name))
-                {
-                    continue;
-                }
+            AddMapped(builder, configuration, entityType.GetProperties());
 
-                var type = Nullable.GetUnderlyingType(property.PropertyType) ?? property.PropertyType;
-                if (type.IsEnum)
-                {
-                    configuration.AddEnumProperty(property);
-                }
-                else if (type.IsPrimitive || type == typeof(string) || type == typeof(decimal) || type == typeof(Guid)
-                         || type == typeof(DateTimeOffset) || type == typeof(DateTime) || type == typeof(DateOnly)
-                         || type == typeof(TimeOnly) || type == typeof(TimeSpan) || type == typeof(byte[]))
-                {
-                    configuration.AddProperty(property);
-                }
-                else
-                {
-                    builder.AddComplexType(type);
-                    configuration.AddComplexProperty(property);
-                }
+            // The same inside owned values (e.g. a record with init-only members): Interval/Unit can be filtered on.
+            foreach (var owned in entityType.GetNavigations().Where(n => n.ForeignKey.IsOwnership && !n.IsOnDependent && !n.IsCollection))
+            {
+                AddMapped(builder, builder.AddComplexType(owned.TargetEntityType.ClrType), owned.TargetEntityType.GetProperties());
             }
         }
 
         return builder.GetEdmModel();
+    }
+
+    /// <summary>Adds the mapped properties the conventions left out of <paramref name="configuration"/>.</summary>
+    private static void AddMapped(ODataConventionModelBuilder builder, StructuralTypeConfiguration configuration, IEnumerable<IProperty> properties)
+    {
+        var known = configuration.Properties.Select(p => p.Name).ToHashSet(StringComparer.Ordinal);
+        foreach (var property in properties.Select(p => p.PropertyInfo).OfType<System.Reflection.PropertyInfo>())
+        {
+            if (known.Contains(property.Name))
+            {
+                continue;
+            }
+
+            var type = Nullable.GetUnderlyingType(property.PropertyType) ?? property.PropertyType;
+            if (type.IsEnum)
+            {
+                configuration.AddEnumProperty(property);
+            }
+            else if (type.IsPrimitive || type == typeof(string) || type == typeof(decimal) || type == typeof(Guid)
+                     || type == typeof(DateTimeOffset) || type == typeof(DateTime) || type == typeof(DateOnly)
+                     || type == typeof(TimeOnly) || type == typeof(TimeSpan) || type == typeof(byte[]))
+            {
+                configuration.AddProperty(property);
+            }
+            else
+            {
+                builder.AddComplexType(type);
+                configuration.AddComplexProperty(property);
+            }
+        }
     }
 }
